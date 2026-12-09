@@ -64,7 +64,7 @@
 - **Limpeza:** 30 notas inválidas (10 ou vazia) → NaN; 56 relatos duplicados removidos (mantido o mais recente).
 - **Split temporal** (`configs/base.yaml`): treino jul/22–dez/23 (12.431, 9,3%) · validação jan–jun/24 (2.923, 9,9%) · teste jul–dez/24 (2.266, 9,3%).
 - **Limitações:** só há reclamações já respondidas e avaliadas (viés de seleção); ~105 "Não Resolvido" com nota ≥ 4 (ruído de rótulo).
-- **⚠️ Risco para a Fase 8 (fine-tuning):** 94,5% das respostas das operadoras são modelo pronto ("veja a carta em anexo"); só 765 pares "Resolvido + nota 5" têm resposta real (< 1.200 planejados).
+- **⚠️ Risco para a Fase 8 (fine-tuning):** 94,5% das respostas das operadoras são modelo pronto ("veja a carta em anexo"); só 765 pares "Resolvido + nota 5" têm resposta real (< 1.200 planejados). → Resolvido abaixo: 317 pares após limpeza.
 
 **Categorias (2026-11-16)** — código em `src/ml/categories.py`, scripts `discover_topics.py`, `sample_gold.py`, `eval_rules.py`:
 - **Descoberta:** TF-IDF + KMeans (K=12, só treino) para *descobrir* os temas. Duas rodadas: a 1ª tinha grupos falsos causados pelo placeholder de anonimização `XXX` e por palavras genéricas. O KMeans **não rotula**; só deu ideias.
@@ -74,7 +74,18 @@
 - **Resultado honesto: ~58% de acurácia ponderada no gold 2 (±13 p.p.).** As regras v1 tiveram 71% no gold 1; depois de ajustadas olhando os erros do gold 1, foram para 81% *no mesmo gold* (otimista) e 58% no gold 2 → **overfitting detectado**. O erro dominante é estrutural: relato com vários assuntos (ex.: "fiz portabilidade e o valor prometido não veio") — palavra-chave não distingue causa de contexto.
 - **Decisão:** parar de ajustar regras. `categoria_regra` entra no parquet como **rótulo fraco** e serve de *baseline*. Os 154 rótulos humanos vão treinar/avaliar um classificador de verdade (SetFit / BERT) na fase de NLP. ⚠️ Os golds estão no split de validação: se forem usados para treino, excluí-los da avaliação.
 - **Sinal para o risco:** telemarketing 25,6% de risco (2,7× a média), atendimento 21%, negativação 13%; cancelamento/portabilidade ~6%.
-- [ ] Gerar `data/processed/telecom_finetuning.jsonl` (1.200 pares, status "Resolvida" e nota 5)
+- [x] Gerar os pares de fine-tuning → `telecom_finetuning_train.jsonl` (293) + `telecom_finetuning_eval.jsonl` (24)
+
+**Pares de fine-tuning (2026-12-08)** — código em `src/ml/finetuning.py`, script `scripts/build_finetuning.py`:
+- **Decisão:** opção 1 = só pares **reais** (sem sintéticos; resumo estruturado descartado porque treinaria o LLM nos rótulos fracos de ~58% e repetiria o trabalho do BERT). A nota é só **filtro** ("Resolvido + nota 5"); o modelo nunca a vê.
+- **Funil:** 13.680 "Resolvido + nota 5" → 764 sem "carta em anexo" → **317** depois da limpeza. Os 765 originais eram otimistas:
+  - ~1/3 só **pedia nota 5** ("me ajuda com metas", "campanha para folgar no feriado") — a nota alta foi pedida, não merecida. Frases removidas; se sobra pouco, o par sai.
+  - **Texto pronto:** frase que se repete em ≥ 5 respostas (dígitos → 0) conta como modelo ("Restou alguma dúvida?", propaganda da ouvidoria). Exige ≥ 25 palavras **originais** e ≥ 30 no total.
+  - Cabeçalho de carta (cidade/data, CPF, protocolo) removido.
+- **Privacidade:** o dado bruto só anonimiza CPF/telefone. Nomes → `[CLIENTE]` / `[ATENDENTE]` por padrões (saudação, assinatura, "Sr (a).", "me chamo", minúscula só em contexto seguro). **É heurística, não NER:** nome fora desses padrões pode escapar. Auditoria de todos os pares após cada ajuste; cada vazamento real virou teste (`tests/ml/test_finetuning.py`).
+- **Formato:** chat (`system` / `user` = relato / `assistant` = resposta). O *system prompt* define a tarefa como **rascunho para atendente humano revisar**, porque as respostas reais descrevem ações ("anulei a cobrança", "incluí bônus") que o modelo não pode executar.
+- **Split temporal mantido:** treino = 2022–2023; avaliação = 2024 (val + teste).
+- **Limitações:** ~92% Tim (o modelo aprende o estilo da Tim); só **24 pares de avaliação** (em 2024 a Tim passou a usar mais respostas-modelo vazias) → avaliação da Fase 8 é qualitativa + juiz local, sem conclusões estatísticas fortes. Se o resultado ficar fraco, reconsiderar dados sintéticos.
 
 **Pronto quando:** os dois arquivos existem, são gerados por um script e o desbalanceamento está documentado.
 
@@ -165,7 +176,7 @@
 
 **Você vai aprender:** quantização, LoRA, SFT, overfitting em LLMs, avaliação de geração.
 
-- [ ] Formatar o `.jsonl` no template de chat do Qwen
+- [ ] Aplicar o template de chat do Qwen aos `.jsonl` (já estão no formato `messages`, gerados na Fase 1)
 - [ ] Notebook `notebooks/finetuning_qlora.ipynb` no Colab (T4)
 - [ ] Escolher os hiperparâmetros (rank `r`, `alpha`, learning rate, épocas) e entender cada um
 - [ ] Monitorar a loss de treino × validação e salvar checkpoints
